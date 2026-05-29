@@ -2,112 +2,117 @@
 
 ## Overview
 
-The service framework wraps PSI protocol implementations in a gRPC layer, providing mTLS transport security, trusted key distribution, and a Python client SDK. A single `psi_party` process can handle multiple protocols per-request without restarting.
+The repository has three layers:
 
-## System Components
+- `experiments/`: standalone research implementations and benchmark tooling.
+- `service/`: gRPC service framework with protocol plugins, mTLS, dealer support, tests, and Python clients.
+- `webapp/`: browser console that drives the service binaries and Python SDK.
 
+The service layer is the primary runtime. Each data owner runs a `psi_party` process. Dealer-backed protocols also use a `psi_dealer` process for Paillier threshold key distribution.
+
+## Service Topology
+
+```text
+                  +-------------------------+
+                  |       psi_dealer        |  KS05/BEH21 only
+                  |  Paillier key shares    |
+                  +-----------+-------------+
+                              |
+          +-------------------+-------------------+
+          |                   |                   |
+          v                   v                   v
+  +---------------+   +---------------+   +---------------+
+  |   psi_party   |   |   psi_party   |   |   psi_party   |
+  |   Party 0     |   |   Party 1     |   |   Party 2     |
+  | client gRPC   |   | client gRPC   |   | client gRPC   |
+  | inter-party   |   | inter-party   |   | inter-party   |
+  +-------+-------+   +-------+-------+   +-------+-------+
+          ^                   ^                   ^
+          |                   |                   |
+      Python client       Python client       Python client
+      or webapp           or webapp           or webapp
 ```
-                  ┌─────────────────────────┐
-                  │       psi_dealer        │  (optional, KS05 only)
-                  │  Paillier key distrib.  │
-                  └────────┬────────────────┘
-                           │ key shares
-         ┌─────────────────┼─────────────────┐
-         ▼                 ▼                  ▼
-  ┌─────────────┐  ┌─────────────┐   ┌─────────────┐
-  │  psi_party  │  │  psi_party  │   │  psi_party  │
-  │  Party 0    │  │  Party 1    │   │  Party 2    │
-  │  :50090     │  │  :50091     │   │  :50092     │
-  └──────┬──────┘  └──────┬──────┘   └──────┬──────┘
-         │                │                  │
-    Python/gRPC      Python/gRPC        Python/gRPC
-     clients          clients            clients
+
+## Main Binaries
+
+### `psi_party`
+
+`psi_party` exposes the client-facing `PsiService` RPC. Clients call `ComputeIntersection` with:
+
+- protocol ID
+- party count
+- threshold
+- input elements
+- role (`leader` or `member`)
+- leader inter-party address
+
+At startup, `psi_party` builds its `PartyConfig`, configures TLS, initializes all compiled protocol plugins, and serves requests.
+
+### `psi_dealer`
+
+`psi_dealer` is used by KS05 and BEH21. It generates Paillier threshold keys, serves one secret share per party, waits for all parties to collect, allows a short grace period for late fetches, then shuts down.
+
+The dealer temporarily holds sensitive key material and must run in a trusted environment.
+
+## Protocol Registry
+
+Service protocols implement `mpsi::PsiProtocol` in `service/core/protocol.h` and self-register through `REGISTER_PROTOCOL`.
+
+A single `psi_party` binary can support several compiled protocols. `PsiServiceImpl` selects the protocol per request by string ID:
+
+```text
+ks05_t_mpsi
+beh21_ot_mpsi
+xzh26_ec_mpsi
+yyh26_tt_mpsi
 ```
 
-### psi_party
+If a requested protocol was not compiled in, the response status is `STATUS_INVALID_PARAMS` and includes the available protocol list.
 
-The main service binary. Each data owner runs one instance. It exposes two gRPC services:
+## Transport
 
-- **PsiService** (client-facing) — accepts `ComputeIntersection` requests from Python clients. Clients specify their elements, role (leader/member), and which protocol to use.
-- **Ks05PartyService** (inter-party) — bidirectional streaming channel for KS05 protocol messages between parties.
-
-For YYH26, internal crypto phases use unencrypted TCP via cryptoTools' BtEndpoint rather than gRPC.
-
-### psi_dealer
-
-A trusted key dealer for the KS05 protocol. It generates Paillier threshold keys and distributes individual secret shares to each party via gRPC (`GetKeyShare` RPC). The dealer:
-
-1. Generates keys on the first party's request
-2. Caches shares until all parties have collected theirs
-3. Wipes sensitive key material (factorization, all shares) after distribution
-4. Shuts down automatically when complete
-
-The dealer is **not needed** for the YYH26 protocol, which generates keys per-session.
-
-## Transport Layer
-
-### Channel Abstraction
-
-The `core/transport/` module defines an abstract `Channel` interface:
+The core transport abstraction is `mpsi::Channel`:
 
 ```cpp
-class Channel {
-    void sendBytes(const std::string& data);
-    std::string recvBytes();
-    void sendU64(uint64_t val);
-    uint64_t recvU64();
-};
+void sendBytes(const std::string& data);
+std::string recvBytes();
+void sendU64(uint64_t value);
+uint64_t recvU64();
 ```
 
-Two implementations:
-- **GrpcServerChannel** — wraps a gRPC `ServerReaderWriter` stream (server side of `ProtocolChannel`)
-- **GrpcClientChannel** — wraps a gRPC `ClientReaderWriter` stream (client side)
+Implementations include:
 
-Both include thread-safe read/write mutexes for concurrent access.
+- `GrpcServerChannel`: wraps server-side bidirectional gRPC streams.
+- `GrpcClientChannel`: wraps client-side bidirectional gRPC streams.
+- `InProcessChannel`: used by tests.
 
-### Address Resolution
+KS05, BEH21, and XZH26 service plugins use the gRPC channel wrapper for inter-party protocol traffic. YYH26 delegates internal crypto phases to its upstream cryptoTools TCP networking.
 
-Parties are identified by their inter-party addresses. All addresses (self + others) are merged and sorted lexicographically to assign consistent indices across all parties. Party 0 (lowest address) acts as the leader when designated.
+## Address and Party IDs
 
-## Protocol Flow
+Each party is configured with:
 
-### KS05 T-MPSI
+- `--address`: this party's inter-party address.
+- `--addresses`: comma-separated addresses for every other party.
 
-1. **Key Distribution**: All parties connect to the dealer and receive Paillier public key + individual secret share
-2. **Client Submission**: Each party's client sends elements via `ComputeIntersection` RPC
-3. **Protocol Execution**: Leader orchestrates multi-round Paillier-based computation over gRPC channels
-4. **Result**: Leader returns the intersection to its client; members return empty lists
+Every party merges self plus others and sorts lexicographically. The sorted index becomes `party_id`, so all parties must use identical address strings for consistent indexing.
 
-### YYH26 TT-MPSI
+The leader is chosen per request through `leader_address`. All clients in one computation must provide the same leader address.
 
-1. **Client Submission**: Each party's client sends elements via `ComputeIntersection` RPC
-2. **Session Setup**: Parties establish TCP connections for crypto phases (ports 11000+)
-3. **Protocol Execution**: OPPRF, OT extension, BFV BOLE, and Shamir secret sharing phases
-4. **Result**: Leader returns the intersection; members return empty lists
+## Webapp Layer
 
-## Protobuf Services
+The web console is a thin orchestration layer:
 
-| Proto File | Service | RPCs |
-|------------|---------|------|
-| `psi_service.proto` | `PsiService` | `ComputeIntersection(ComputeRequest) → ComputeResponse` |
-| `ks05_party.proto` | `Ks05PartyService` | `ProtocolChannel(stream ChannelMessage) → stream ChannelMessage` |
-| `dealer.proto` | `KeyDealer` | `GetKeyShare(KeyShareRequest) → KeyShareResponse` |
+- `webapp/server.py`: HTTP static/API server.
+- `webapp/cluster.py`: starts and stops local `psi_dealer`/`psi_party` subprocesses.
+- `webapp/frontend/`: React/Vite UI.
 
-### Key Messages
+The webapp scans the compiled `psi_party` binary for known protocol ID strings and only shows protocols that are actually available.
 
-- **ComputeRequest**: `protocol`, `num_parties`, `threshold`, `elements[]`, `role`, `leader_address`
-- **ComputeResponse**: `intersection[]`, `status`
-- **ChannelMessage**: `oneof { data (bytes), value (uint64) }`
-- **KeyShareRequest/Response**: Party index, Paillier public key components (`n`, `theta`, `delta`), secret share
+## Build-Time Constraints
 
-## Build Targets
+XZH26 and YYH26 cannot both be linked into one `psi_party`; both vendor conflicting osuCrypto/cryptoTools symbols. The default build enables XZH26 and disables YYH26. Build YYH26 with:
 
-| Target | Type | Description |
-|--------|------|-------------|
-| `mpsi_proto` | Library | Generated protobuf/gRPC code |
-| `mpsi_core` | Interface lib | Header-only transport layer |
-| `ks05_crypto` | Library | Paillier encryption, polynomial operations |
-| `ks05_protocol` | Library | KS05 T-MPSI protocol logic |
-| `yyh26_protocol` | Library | YYH26 TT-MPSI protocol (optional, `-DMPSI_BUILD_YYH26=ON`) |
-| `psi_party` | Executable | Client-facing + inter-party service |
-| `psi_dealer` | Executable | Trusted key dealer |
+```bash
+cmake .. -DMPSI_BUILD_YYH26=ON -DMPSI_BUILD_XZH26=OFF
+```

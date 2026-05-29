@@ -1,78 +1,92 @@
-# Multiparty PSI Protocols
+# psinsieme
 
-Experimental implementations of multi-party **Private Set Intersection** (PSI) protocols for research and evaluation.
+`psinsieme` contains experimental implementations of multi-party Private Set Intersection (PSI) protocols for research and evaluation.
 
-Private Set Intersection allows multiple parties to jointly compute the intersection of their private datasets without revealing any elements outside the intersection. This project implements **threshold** variants where an element appears in the output only if it is held by at least _t_ out of _n_ parties.
+Private Set Intersection lets multiple parties compute overlap across private input sets without revealing non-matching elements. Several implementations in this repository support threshold PSI, where an element is returned when it appears in at least `t` of `n` parties.
 
-## Implemented Protocols
+## Protocols
 
-| Protocol | Full Name | Reference | Key Technique |
-|----------|-----------|-----------|---------------|
-| **KS05 T-MPSI** | Threshold Multi-Party PSI | Kissner & Song, CRYPTO 2005 [[doi]](https://doi.org/10.1007/11535218_15) | Paillier threshold encryption |
-| **BEH21 T-MPSI** | Threshold MPSI with Bloom Filters | Bay et al., IEEE TIFS 2021 [[doi]](https://doi.org/10.1109/TIFS.2021.3118879) | Bloom filter optimization |
-| **YYH26 TT-MPSI** | Threshold-Transparent MPSI | TBD, NDSS 2026 | OPPRF + KKRT OT + BFV BOLE |
+| Protocol ID | Protocol | Reference | Service support | Dealer |
+|-------------|----------|-----------|-----------------|--------|
+| `ks05_t_mpsi` | KS05 Threshold MPSI | Kissner & Song, CRYPTO 2005 | default | required |
+| `beh21_ot_mpsi` | BEH21 Threshold MPSI | Bay et al., IEEE TIFS 2021 | default | required |
+| `xzh26_ec_mpsi` | XZH26 EC-ElGamal Bloom OPPRF MPSI | TBD | default | no; runtime DKG |
+| `yyh26_tt_mpsi` | YYH26 Threshold-Transparent MPSI | TBD, NDSS 2026 | opt-in | no |
 
-## Project Structure
+The default service build includes KS05, BEH21, and XZH26. YYH26 is opt-in and cannot be linked into the same `psi_party` binary as XZH26 because both vendor conflicting osuCrypto/cryptoTools symbols.
 
-The repository is organized into two top-level directories:
+## Repository Layout
 
 ```
-multiparty-psi-protocols-experimental/
-├── experiments/          # Academic reference implementations (plaintext TCP)
-│   ├── ks05_crypto_t-mpsi/
-│   ├── beh21_tifs_t-mpsi/
-│   └── yyh26_ndss_tt-mpsi/
-└── service/              # gRPC service framework (mTLS, dealer, Python client)
-    ├── proto/            # Protobuf definitions
-    ├── core/             # Shared transport layer
-    ├── ks05_t_mpsi/      # KS05 protocol implementation
-    ├── yyh26_tt_mpsi/    # YYH26 TT-MPSI protocol implementation
-    ├── psi_service/      # Client-facing gRPC service (psi_party binary)
-    ├── dealer/           # Key dealer service (psi_dealer binary)
-    ├── clients/python/   # Python client SDK
-    ├── demos/            # End-to-end demo scripts
-    ├── certs/            # mTLS certificate generation
-    └── tests/            # Integration and unit tests
+psinsieme/
+├── experiments/          # Standalone academic implementations and benchmarks
+│   ├── shared/           # Shared crypto/utilities
+│   ├── ks05/             # KS05 reference implementation
+│   ├── beh21/            # BEH21 reference implementation
+│   ├── xzh26/            # XZH26 reference implementation
+│   ├── yyh26/            # YYH26 implementation and vendored deps
+│   └── tools/            # Benchmark runners
+├── service/              # gRPC framework, protocol plugins, dealer, tests
+│   ├── proto/            # Protobuf definitions
+│   ├── core/             # Config, TLS, transport, protocol registry
+│   ├── protocols/        # KS05, BEH21, XZH26, YYH26 plugins/logic
+│   ├── party/            # `psi_party` binary
+│   ├── dealer/           # `psi_dealer` binary
+│   ├── clients/python/   # Python client SDK
+│   ├── demos/            # End-to-end demo scripts
+│   └── tests/            # Unit and integration tests
+└── webapp/               # Browser console over the service
+    ├── server.py         # HTTP API/static server
+    ├── cluster.py        # Local process manager
+    └── frontend/         # React/Vite UI
 ```
-
-- **`experiments/`** — Standalone academic reference implementations that communicate over plaintext TCP. Useful for benchmarking and understanding the protocols in isolation.
-- **`service/`** — A gRPC-based service framework that wraps the protocol implementations with mTLS, trusted key distribution, and a Python client SDK. Supports per-request protocol selection.
 
 ## Quick Start
 
+Build the default service:
+
 ```bash
-# Build the service
 mkdir -p build && cd build
-cmake ../service
+cmake ..
 make -j$(nproc)
-
-# Run the KS05 demo (3-party, localhost)
-bash service/demos/ks05_t_mpsi/demo.sh
-
-# Run the YYH26 demo (3-party, localhost)
-bash service/demos/yyh26_tt_mpsi/demo.sh
 ```
 
-See [[Building from Source]] for detailed build instructions and prerequisites.
+Run service demos:
+
+```bash
+bash service/demos/ks05/demo.sh
+bash service/demos/beh21/demo.sh
+```
+
+Build and run the web console:
+
+```bash
+cd webapp/frontend
+npm install
+npm run build
+cd ..
+pip install -r requirements.txt
+bash run.sh
+```
+
+Open <http://127.0.0.1:38888>.
 
 ## Wiki Contents
 
-- [[Architecture]] — System design, components, and data flow
-- [[Building from Source]] — Prerequisites, build instructions, and CMake options
-- [[KS05 T-MPSI Protocol]] — Paillier-based threshold PSI with trusted dealer
-- [[YYH26 TT-MPSI Protocol]] — Threshold-transparent PSI with OPPRF and OT
-- [[Running the Protocols]] — Step-by-step guide: dealer, parties, and clients
-- [[Python Client]] — Python SDK reference and usage examples
-- [[mTLS and Certificates]] — Transport security and certificate setup
-- [[Testing]] — Running unit and integration tests
-- [[Experiments]] — Academic reference implementations and benchmarking
+- [[Architecture]] - service architecture, plugin registry, and data flow
+- [[Building from Source]] - dependencies and CMake options
+- [[Running the Protocols]] - demos and manual process setup
+- [[Web Console]] - browser UI and local cluster manager
+- [[Python Client]] - Python SDK usage
+- [[mTLS and Certificates]] - TLS modes and certificate files
+- [[Testing]] - CTest, frontend checks, and demos
+- [[Experiments]] - standalone protocol implementations and benchmarks
+- [[KS05 T-MPSI Protocol]] - Paillier threshold PSI
+- [[BEH21 OT-MPSI Protocol]] - Bloom-filter threshold PSI
+- [[XZH26 EC-MPSI Protocol]] - EC-ElGamal/Bloom/OPPRF PSI
+- [[YYH26 TT-MPSI Protocol]] - threshold-transparent PSI
+- [[Security Analysis]] - static analysis and manual review checklist
 
 ## Security Model
 
-Both protocols operate under the **semi-honest** (honest-but-curious) threat model: parties follow the protocol correctly but may try to learn extra information from the messages they observe.
-
-See [[mTLS and Certificates]] for transport security details and the [[KS05 T-MPSI Protocol]] / [[YYH26 TT-MPSI Protocol]] pages for protocol-specific security notes.
-
-## Disclaimer
-
-This repository contains experimental implementations for research and evaluation purposes.
+The implementations target the semi-honest, honest-but-curious setting. This repository is experimental research code, not a hardened production PSI system. Use mTLS for networked deployments, protect dealer key material, and review protocol-specific assumptions before deployment.

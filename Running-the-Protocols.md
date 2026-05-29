@@ -1,190 +1,154 @@
 # Running the Protocols
 
-This guide walks through running a multi-party PSI computation end-to-end.
+This page describes the service-layer workflows. Standalone experiment binaries are covered in [[Experiments]].
 
-## Quick Start (Demo Scripts)
+## Demo Scripts
 
-The fastest way to try things out:
-
-```bash
-# KS05: 3-party threshold PSI with dealer
-bash service/demos/ks05_t_mpsi/demo.sh
-
-# KS05: with mTLS
-bash service/demos/ks05_t_mpsi/demo.sh --tls
-
-# KS05: custom party count and threshold
-bash service/demos/ks05_t_mpsi/demo.sh --parties 5 --threshold 3
-
-# YYH26: 3-party without dealer
-bash service/demos/yyh26_tt_mpsi/demo.sh
-```
-
-The demos spawn all processes locally, submit test data with known overlap, and verify the intersection result.
-
-## Manual Setup
-
-### Step 1: Start the Dealer (KS05 only)
-
-The dealer distributes Paillier threshold keys. Skip this for YYH26.
+From the repository root, after building the service:
 
 ```bash
-./psi_dealer --parties 3 --listen 0.0.0.0:53050
+bash service/demos/ks05/demo.sh
+bash service/demos/beh21/demo.sh
 ```
 
-The dealer generates keys when the first party connects and shuts down after all parties have received their shares.
-
-### Step 2: Start Party Processes
-
-Each data owner runs one `psi_party` process. Key flags:
-
-- `--address` — this party's inter-party address (used for protocol communication)
-- `--addresses` — other parties' inter-party addresses (comma-separated)
-- `--listen` — client-facing port (where Python clients connect)
-- `--dealer` — dealer address (required for KS05, omit for YYH26)
+Options:
 
 ```bash
-# Party 0
-./psi_party --address 127.0.0.1:53000 \
-            --addresses 127.0.0.1:53001,127.0.0.1:53002 \
-            --dealer 127.0.0.1:53050 \
-            --listen 0.0.0.0:50090
-
-# Party 1
-./psi_party --address 127.0.0.1:53001 \
-            --addresses 127.0.0.1:53000,127.0.0.1:53002 \
-            --dealer 127.0.0.1:53050 \
-            --listen 0.0.0.0:50091
-
-# Party 2
-./psi_party --address 127.0.0.1:53002 \
-            --addresses 127.0.0.1:53000,127.0.0.1:53001 \
-            --dealer 127.0.0.1:53050 \
-            --listen 0.0.0.0:50092
+bash service/demos/ks05/demo.sh --parties 5 --threshold 3
+bash service/demos/ks05/demo.sh --tls
+bash service/demos/beh21/demo.sh --parties 3 --threshold 2
 ```
 
-Addresses are merged and sorted internally for consistent party index assignment across all parties.
-
-#### Using Config Files
-
-Instead of command-line flags, you can use a config file:
-
-```ini
-# party0.conf
-address = 127.0.0.1:53000
-addresses = 127.0.0.1:53001,127.0.0.1:53002
-dealer = 127.0.0.1:53050
-listen = 0.0.0.0:50090
-```
+YYH26 requires an opt-in build and the YYH26 experiment binary:
 
 ```bash
-./psi_party --config party0.conf
+bash service/demos/yyh26/demo.sh
 ```
 
-Command-line flags override config file values.
+There is no dedicated XZH26 shell demo, but XZH26 is available through the service tests, Python client, and web console when compiled in.
 
-### Step 3: Submit Data (Python Client)
+## Protocol Requirements
 
-Install dependencies:
+| Protocol | Protocol ID | Dealer | Threshold | Notes |
+|----------|-------------|--------|-----------|-------|
+| KS05 | `ks05_t_mpsi` | required | `2 <= t <= n` | variable set sizes supported |
+| BEH21 | `beh21_ot_mpsi` | required | `2 <= t <= n` | service/webapp expect equal-size sets for stable runs |
+| XZH26 | `xzh26_ec_mpsi` | not used | plain MPSI; use `t = n` | equal-size sets required |
+| YYH26 | `yyh26_tt_mpsi` | not used | `2 <= t <= n` | opt-in build; internal TCP via cryptoTools |
+
+## Manual Service Setup
+
+### 1. Start the Dealer
+
+Needed for KS05 and BEH21 only:
 
 ```bash
-pip install grpcio grpcio-tools
+build/service/psi_dealer --parties 3 --listen 127.0.0.1:53050
 ```
 
-Each client connects to their party's client-facing port. All parties must submit **concurrently** — the protocol blocks until all parties are ready.
+Skip this step for XZH26 and YYH26.
+
+### 2. Start Party Processes
+
+Each data owner runs one party. Example for a 3-party dealer-backed deployment:
+
+```bash
+build/service/psi_party \
+  --address 127.0.0.1:53000 \
+  --addresses 127.0.0.1:53001,127.0.0.1:53002 \
+  --dealer 127.0.0.1:53050 \
+  --listen 127.0.0.1:53100
+
+build/service/psi_party \
+  --address 127.0.0.1:53001 \
+  --addresses 127.0.0.1:53000,127.0.0.1:53002 \
+  --dealer 127.0.0.1:53050 \
+  --listen 127.0.0.1:53101
+
+build/service/psi_party \
+  --address 127.0.0.1:53002 \
+  --addresses 127.0.0.1:53000,127.0.0.1:53001 \
+  --dealer 127.0.0.1:53050 \
+  --listen 127.0.0.1:53102
+```
+
+For dealerless protocols, omit `--dealer`:
+
+```bash
+build/service/psi_party \
+  --address 127.0.0.1:53000 \
+  --addresses 127.0.0.1:53001,127.0.0.1:53002 \
+  --listen 127.0.0.1:53100
+```
+
+For YYH26, also set the default protocol at startup:
+
+```bash
+build/service/psi_party ... --protocol yyh26_tt_mpsi
+```
+
+### 3. Submit Client Requests
+
+All parties must submit matching requests concurrently. The leader receives the result; members receive an empty intersection.
 
 ```python
 from mpsi_client import PsiClient
 
-# Leader — receives the intersection result
-with PsiClient("127.0.0.1:50090") as client:
+leader_address = "127.0.0.1:53002"
+
+with PsiClient("127.0.0.1:53102") as client:
     intersection, status = client.compute_intersection(
-        elements=["alice", "bob", "charlie", "dave"],
+        elements=["alice", "bob", "charlie"],
         role="leader",
-        leader_address="127.0.0.1:53000",
+        leader_address=leader_address,
         num_parties=3,
         threshold=3,
         protocol="ks05_t_mpsi",
-    )
-    print(f"Intersection: {intersection}")
-
-# Member — learns nothing (empty result)
-with PsiClient("127.0.0.1:50091") as client:
-    intersection, status = client.compute_intersection(
-        elements=["alice", "bob", "eve"],
-        role="member",
-        leader_address="127.0.0.1:53000",
-        num_parties=3,
-        threshold=3,
-        protocol="ks05_t_mpsi",
+        timeout=300,
     )
 ```
 
-Only the **leader** receives the intersection. Members get an empty list.
+## Config Files
 
-### Loading Elements from File
+`psi_party` supports simple `key = value` config files:
 
-```python
-with PsiClient("127.0.0.1:50090") as client:
-    intersection, status = client.compute_intersection_from_file(
-        "my_data.txt",  # One element per line
-        role="leader",
-        leader_address="127.0.0.1:53000",
-        num_parties=3,
-        threshold=3,
-    )
+```ini
+address = 127.0.0.1:53000
+addresses = 127.0.0.1:53001,127.0.0.1:53002
+dealer = 127.0.0.1:53050
+listen = 127.0.0.1:53100
+protocol = ks05_t_mpsi
+tls-mode = insecure
 ```
 
-## Roles
-
-- **Leader**: Orchestrates the protocol and receives the intersection result. Any party can be the leader — it's chosen per-request by the clients.
-- **Member**: Participates in the protocol but learns nothing about the result.
-
-The leader is identified by its inter-party address (`leader_address`). All clients in a single computation must specify the same leader.
-
-## Multi-Machine Deployment
-
-For deployment across multiple machines, use actual IP addresses or hostnames:
+Run with:
 
 ```bash
-# Machine A (10.0.0.1)
-./psi_party --address 10.0.0.1:53000 \
-            --addresses 10.0.0.2:53000,10.0.0.3:53000 \
-            --dealer 10.0.0.1:53050 \
-            --listen 0.0.0.0:50090
-
-# Machine B (10.0.0.2)
-./psi_party --address 10.0.0.2:53000 \
-            --addresses 10.0.0.1:53000,10.0.0.3:53000 \
-            --dealer 10.0.0.1:53050 \
-            --listen 0.0.0.0:50090
+build/service/psi_party --config party0.conf
 ```
 
-> **Note**: YYH26 internal crypto channels currently default to `"localhost"` for TCP connections. Multi-machine YYH26 deployments require configurable hostnames (tracked as future work). KS05 works across machines out of the box.
+Command-line flags override config file values.
 
-## Adding mTLS
+## TLS Modes
 
-See [[mTLS and Certificates]] for securing all communication with mutual TLS.
+`psi_party` and `psi_dealer` support:
 
-## Parameter Reference
+| Mode | Flag | Meaning |
+|------|------|---------|
+| insecure | `--tls-mode insecure` | plaintext |
+| tls | `--tls-mode tls` | encrypted, no peer verification |
+| mtls | `--tls-mode mtls` | mutual TLS with CA verification |
 
-### psi_party
+See [[mTLS and Certificates]].
 
-| Flag | Required | Description |
-|------|----------|-------------|
-| `--address` | Yes | This party's inter-party address |
-| `--addresses` | Yes | Other parties' addresses (comma-separated) |
-| `--dealer` | No | Dealer address (required for KS05) |
-| `--listen` | No | Client-facing listen address (default: `0.0.0.0:50090`) |
-| `--protocol` | No | Default protocol (default: `ks05_t_mpsi`); clients can override per-request |
-| `--certs-dir` | No | mTLS certificate directory |
-| `--config` | No | Config file path |
+## Web Console
 
-### psi_dealer
+For local interactive runs, use the browser console instead of manual process management:
 
-| Flag | Required | Description |
-|------|----------|-------------|
-| `--parties` | Yes | Number of parties expected |
-| `--listen` | Yes | Listen address |
-| `--certs-dir` | No | mTLS certificate directory |
-| `--config` | No | Config file path |
+```bash
+cd webapp/frontend && npm install && npm run build && cd ..
+pip install -r requirements.txt
+bash run.sh
+```
+
+Open <http://127.0.0.1:38888> and use Demo mode to auto-start a local cluster.

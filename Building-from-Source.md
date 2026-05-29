@@ -2,94 +2,125 @@
 
 ## Prerequisites
 
-### System Libraries
+Default service build requirements:
 
-| Library | Purpose | Install (Ubuntu/Debian) |
-|---------|---------|------------------------|
-| NTL | Number theory (Paillier) | `sudo apt install libntl-dev` |
-| GMP | Arbitrary precision arithmetic | `sudo apt install libgmp-dev` |
-| gRPC | RPC framework | See [gRPC C++ quickstart](https://grpc.io/docs/languages/cpp/quickstart/) |
-| Protobuf | Serialization | Installed with gRPC |
+```bash
+sudo apt install build-essential cmake libntl-dev libgmp-dev \
+    libgrpc++-dev protobuf-compiler-grpc libprotobuf-dev \
+    libsodium-dev libboost-system-dev libboost-thread-dev
+```
 
-### Compiler
+The default build includes XZH26, which uses libsodium, Boost, and the `experiments/yyh26/upstream` submodule for cryptoTools/Miracl sources:
 
-A C++20 capable compiler is required (GCC 10+, Clang 12+).
+```bash
+git submodule update --init experiments/yyh26/upstream
+```
 
-### Additional YYH26 Prerequisites
+To skip XZH26 and avoid those dependencies:
 
-If building with YYH26 TT-MPSI support:
+```bash
+cmake .. -DMPSI_BUILD_XZH26=OFF
+```
 
-| Library | Purpose | Install (Ubuntu/Debian) |
-|---------|---------|------------------------|
-| Boost (system, thread) | Async I/O for cryptoTools | `sudo apt install libboost-system-dev libboost-thread-dev` |
-| Miracl | Elliptic curve crypto | Pre-built in `upstream/thirdparty/` |
+YYH26 requires additional dependencies:
 
-## Building the Service (KS05 only)
+```bash
+sudo apt install nasm libmpfr-dev libbenchmark-dev
+```
+
+## Default Service Build
+
+From the repository root:
 
 ```bash
 mkdir -p build && cd build
-cmake ../service
+cmake ..
 make -j$(nproc)
 ```
 
-This produces two binaries in `build/`:
-- `psi_party` — the main party service
-- `psi_dealer` — the trusted key dealer
+This produces:
 
-## Building with YYH26 Support
-
-YYH26 links against pre-built libraries from the experiments directory. You must build those first.
-
-### Step 1: Build YYH26 experiments libraries
-
-```bash
-cd experiments/yyh26_ndss_tt-mpsi
-bash setup.sh                          # Initialize and build submodules
-mkdir -p build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make -j$(nproc)
+```text
+build/service/psi_party
+build/service/psi_dealer
 ```
 
-### Step 2: Build service with YYH26 enabled
+Default service protocols:
 
-```bash
-cd build
-cmake ../service -DMPSI_BUILD_YYH26=ON
-make -j$(nproc)
+```text
+ks05_t_mpsi
+beh21_ot_mpsi
+xzh26_ec_mpsi
 ```
-
-The build will fail with a clear error message if the experiments libraries are not found.
 
 ## CMake Options
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `MPSI_BUILD_YYH26` | `OFF` | Enable YYH26 TT-MPSI protocol support |
-| `MPSI_BUILD_TESTS` | `ON` | Build unit and integration tests |
+| `MPSI_BUILD_BEH21` | `ON` | Build BEH21 service plugin |
+| `MPSI_BUILD_XZH26` | `ON` | Build XZH26 service plugin |
+| `MPSI_BUILD_YYH26` | `OFF` | Build YYH26 service plugin |
+| `MPSI_BUILD_TESTS` | `ON` | Build service tests |
+| `BUILD_EXPERIMENTS` | `OFF` | Build standalone experiments |
+| `BUILD_KS05` | `ON` | Build KS05 experiment when experiments are enabled |
+| `BUILD_BEH21` | `ON` | Build BEH21 experiment when experiments are enabled |
+| `BUILD_YYH26` | `OFF` | Build YYH26 experiment when experiments are enabled |
+| `YYH26_DEPS_PREFIX` | unset | Install prefix for YYH26 service dependencies |
 
-## Build Targets
-
-| Target | Type | Description |
-|--------|------|-------------|
-| `psi_party` | Executable | Client-facing + inter-party service |
-| `psi_dealer` | Executable | Trusted key dealer (KS05) |
-| `mpsi_proto` | Library | Generated protobuf/gRPC code |
-| `mpsi_core` | Interface lib | Header-only transport layer |
-| `ks05_crypto` | Library | Paillier encryption, polynomial ops |
-| `ks05_protocol` | Library | KS05 T-MPSI protocol logic |
-| `yyh26_protocol` | Library | YYH26 TT-MPSI (only with `-DMPSI_BUILD_YYH26=ON`) |
-
-## Verifying the Build
-
-After building, run the test suite:
+XZH26 and YYH26 are mutually exclusive in one service binary:
 
 ```bash
-cd build
-ctest --output-on-failure
+cmake .. -DMPSI_BUILD_YYH26=ON -DMPSI_BUILD_XZH26=OFF
 ```
 
-See [[Testing]] for details on available tests and mTLS test setup.
+## YYH26 Service Build
 
-## Building the Experiments
+Build the vendored YYH26 dependencies first:
 
-The `experiments/` directory contains standalone reference implementations that build independently from the service. See [[Experiments]] for build instructions for each protocol.
+```bash
+bash service/protocols/yyh26/vendor/setup.sh build/yyh26-deps
+```
+
+Then configure service support:
+
+```bash
+mkdir -p build && cd build
+cmake .. -DMPSI_BUILD_YYH26=ON -DMPSI_BUILD_XZH26=OFF \
+    -DYYH26_DEPS_PREFIX=$PWD/yyh26-deps
+make -j$(nproc)
+```
+
+## Standalone Experiments
+
+```bash
+mkdir -p build && cd build
+cmake .. -DBUILD_EXPERIMENTS=ON
+make -j$(nproc)
+```
+
+Experiment binaries are emitted under `build/experiments/<protocol>/`.
+
+## Web Console Build
+
+After building `psi_party` and `psi_dealer`:
+
+```bash
+cd webapp/frontend
+npm install
+npm run build
+cd ..
+pip install -r requirements.txt
+bash run.sh
+```
+
+The console serves the built UI and API on <http://127.0.0.1:38888> by default.
+
+## Docker Build
+
+The Dockerfile builds a runtime image with `psi_party` and `psi_dealer`:
+
+```bash
+docker build -t psinsieme .
+```
+
+The published image documented in the repository is `gugugaga001/psinsieme:latest`.
