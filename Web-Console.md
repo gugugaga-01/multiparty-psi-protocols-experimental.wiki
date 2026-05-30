@@ -13,6 +13,22 @@ The web console is a browser UI over the same `psi_party` and `psi_dealer` binar
 
 ## Build and Run
 
+### Docker Hub image
+
+```bash
+docker pull gugugaga001/psinsieme:latest
+
+docker run --rm \
+  -p 127.0.0.1:38888:38888 \
+  -e PSINSIEME_WEB_HOST=0.0.0.0 \
+  -e PSINSIEME_WEB_PUBLIC_BIND=1 \
+  gugugaga001/psinsieme:latest
+```
+
+Open <http://127.0.0.1:38888>. For a pinned build, use `gugugaga001/psinsieme:slim-20260530` (`sha256:81453a39cfa76e8794426cef399db69726c598e2272cf36b910d6c221f11005a`).
+
+### Build from source
+
 Build the service first:
 
 ```bash
@@ -86,7 +102,7 @@ Environment variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PSINSIEME_WEB_HOST` | `0.0.0.0` | bind address |
+| `PSINSIEME_WEB_HOST` | `127.0.0.1` | bind address |
 | `PSINSIEME_WEB_PORT` | `38888` | listen port |
 | `PSINSIEME_WEB_LOG` | `INFO` | log level |
 

@@ -43,7 +43,21 @@ psinsieme/
 
 ## Quick Start
 
-Build the default service:
+For the fastest setup, run the published Docker image:
+
+```bash
+docker pull gugugaga001/psinsieme:latest
+
+docker run --rm \
+  -p 127.0.0.1:38888:38888 \
+  -e PSINSIEME_WEB_HOST=0.0.0.0 \
+  -e PSINSIEME_WEB_PUBLIC_BIND=1 \
+  gugugaga001/psinsieme:latest
+```
+
+Open <http://127.0.0.1:38888>.
+
+To build locally from source instead:
 
 ```bash
 mkdir -p build && cd build
@@ -51,28 +65,11 @@ cmake ..
 make -j$(nproc)
 ```
 
-Run service demos:
-
-```bash
-bash service/demos/ks05/demo.sh
-bash service/demos/beh21/demo.sh
-```
-
-Build and run the web console:
-
-```bash
-cd webapp/frontend
-npm install
-npm run build
-cd ..
-pip install -r requirements.txt
-bash run.sh
-```
-
-Open <http://127.0.0.1:38888>.
+See [[Installation]] for both install paths and [[Building from Source]] for CMake options.
 
 ## Wiki Contents
 
+- [[Installation]] - Docker Hub image and source-build install paths
 - [[Architecture]] - service architecture, plugin registry, and data flow
 - [[Building from Source]] - dependencies and CMake options
 - [[Running the Protocols]] - demos and manual process setup

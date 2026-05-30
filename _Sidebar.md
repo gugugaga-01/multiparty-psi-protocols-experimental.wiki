@@ -3,6 +3,7 @@
 - [[Home]]
 
 **Service Framework**
+- [[Installation]]
 - [[Architecture]]
 - [[Building from Source]]
 - [[Running the Protocols]]

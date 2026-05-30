@@ -115,12 +115,12 @@ bash run.sh
 
 The console serves the built UI and API on <http://127.0.0.1:38888> by default.
 
-## Docker Build
+## Docker Runtime Image
 
-The Dockerfile builds a runtime image with `psi_party` and `psi_dealer`:
+The Dockerfile is runtime-only: build `build/service/psi_party`, `build/service/psi_dealer`, and `webapp/frontend/dist/` first, then build the image:
 
 ```bash
 docker build -t psinsieme .
 ```
 
-The published image documented in the repository is `gugugaga001/psinsieme:latest`.
+The published image documented in the repository is `gugugaga001/psinsieme:latest`; the pinned slim build is `gugugaga001/psinsieme:slim-20260530`.
